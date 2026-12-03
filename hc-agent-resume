@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# hc-agent-resume: remembers which agent session a Herdr terminal is running, so that
+# resume.zsh can reopen it after a reboot.
+#
+# herdr-core gives a terminal it lost (reboot, logout, core crash) a shell in its last
+# folder and never runs the original program again. This script keeps the session on
+# the terminal as labels, which survive the loss:
+#
+#   resume.agent    claude | pi
+#   resume.session  the agent's session id
+#   resume.file     the session's transcript; no file means there is nothing to reopen
+#   resume.cwd      the folder the session started in
+#   resume.root     <boot id>:<pid of the terminal's own program> when it was recorded.
+#                   resume.zsh computes the same value for its shell: a different one
+#                   means the terminal was lost since.
+#
+# Usage:
+#   hc-agent-resume claude-hook     Claude Code SessionStart / SessionEnd hook, input on stdin
+#   hc-agent-resume record <agent> <agent pid> <session> <file> <cwd>
+#   hc-agent-resume forget <session>     the person left that session
+#
+# It prints nothing and always exits 0: it must never get in an agent's way.
+#
+# Linux and macOS. The two differ in how a process's name and the boot id are read:
+# has_name and boot_id below hold that, and resume.zsh reads the boot id the same way.
+
+terminal=${HC_TERMINAL_ID:-}
+[ -n "$terminal" ] || exit 0
+command -v hc >/dev/null && command -v jq >/dev/null || exit 0
+# The core that runs this terminal must still be there. During a shutdown it stops
+# before its terminals, and `hc` would start a new core to answer.
+[ -S "${HC_TERMINAL_SOCKET:-}" ] || exit 0
+
+terminal_info() { hc get "$terminal" --json 2>/dev/null; }
+
+boot_id() { # changes at every boot; resume.zsh must compute the same value
+    cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.bootsessionuuid 2>/dev/null
+}
+
+has_name() { # pid, name: is that process called so?
+    local comm
+    if [ -r "/proc/$1/comm" ]; then
+        [ "$(cat "/proc/$1/comm" 2>/dev/null)" = "$2" ]
+        return
+    fi
+    # No /proc (macOS): `comm` is what the program was started as, often with its
+    # folder, and with a leading "-" for a login shell; `ucomm` is the short name.
+    comm=$(ps -o comm= -p "$1" 2>/dev/null | sed 's/[[:space:]]*$//')
+    comm=${comm##*/}
+    [ "${comm#-}" = "$2" ] || [ "$(ps -o ucomm= -p "$1" 2>/dev/null | tr -d ' ')" = "$2" ]
+}
+
+record() { # agent, agent pid, session, file, cwd
+    local pgid tpgid root
+    [ -n "$2" ] && [ -n "$3" ] || return 0
+    # Only the agent the person started at this terminal's prompt: the leader of the
+    # terminal's foreground job. An agent that another agent starts (a reviewer, a
+    # headless run) inherits HC_TERMINAL_ID too, and must not replace the session to
+    # reopen. The kernel is asked, not `hc get`: its foreground lags by a moment.
+    # (One -o for each column: the form both the Linux and the BSD ps accept.)
+    read -r pgid tpgid < <(ps -o pgid= -o tpgid= -p "$2" 2>/dev/null)
+    [ "$pgid" = "$2" ] && [ "$tpgid" = "$2" ] || return 0
+    root=$(terminal_info | jq -r '.pid // empty')
+    [ -n "$root" ] || return 0
+    hc label "$terminal" "resume.agent=$1" "resume.session=$3" "resume.file=$4" "resume.cwd=$5" \
+        "resume.root=$(boot_id):$root" >/dev/null 2>&1
+}
+
+forget() { # session: only if it is the one recorded
+    [ "$(terminal_info | jq -r '.labels["resume.session"] // empty')" = "$1" ] || return 0
+    hc label "$terminal" resume.agent= resume.session= resume.file= resume.cwd= resume.root= >/dev/null 2>&1
+}
+
+nearest_ancestor() { # process name: the pid of the closest ancestor with that name
+    local pid=$PPID
+    while [ "${pid:-0}" -gt 1 ]; do
+        if has_name "$pid" "$1"; then
+            echo "$pid"
+            return
+        fi
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    done
+}
+
+claude_hook() {
+    local input
+    input=$(cat)
+    get() { jq -r "$1 // empty" <<<"$input" 2>/dev/null; }
+    case "$(get .hook_event_name)" in
+        SessionStart)
+            # The hook runs under a shell that Claude Code starts, so Claude Code is
+            # the closest ancestor named `claude`.
+            record claude "$(nearest_ancestor claude)" "$(get .session_id)" "$(get .transcript_path)" "$(get .cwd)"
+            ;;
+        SessionEnd)
+            # "prompt_input_exit" (/exit, ctrl+c, ctrl+d) and "logout" mean the person
+            # left. A signal reports "other", and that is how a shutdown ends Claude
+            # Code: that session must stay recorded.
+            case "$(get .reason)" in
+                prompt_input_exit | logout) forget "$(get .session_id)" ;;
+            esac
+            ;;
+    esac
+}
+
+case "${1:-}" in
+    claude-hook) claude_hook ;;
+    record) [ $# -eq 6 ] && record "$2" "$3" "$4" "$5" "$6" ;;
+    forget) [ $# -eq 2 ] && forget "$2" ;;
+esac
+exit 0

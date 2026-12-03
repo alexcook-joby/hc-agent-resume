@@ -1,0 +1,78 @@
+#!/bin/bash
+# Stand-in for a coding agent in tests. Installed under the names `claude` and `pi`;
+# run.sh sets the first line to the bash that runs it.
+# (The interpreter is named directly: through `env` the process would be called `bash`,
+# and the hook finds Claude Code by its process name.)
+#
+# As `claude` it reports through the hook the way Claude Code 2.1.329 does (the hook
+# input fields and the SessionEnd reasons were captured from the real program):
+# SessionStart when it starts, SessionEnd "prompt_input_exit" when the person leaves,
+# SessionEnd "other" when a signal ends it. As `pi` it calls `record` and `forget`
+# the way the pi extension does.
+#
+# Arguments: `--new <id>` starts session <id>; `--resume <id>` (claude) or
+# `--session <file>` (pi) reopens one; `--print` reports its start and exits, like a
+# headless run. Lines typed into it: `exit` leaves; `nested <id>` starts a headless
+# claude as a child, like an agent that runs another agent; `cd <dir>` moves it.
+
+name=$(basename "$0")
+# Linux names a script's process after the script. Without /proc (macOS) it is named
+# after the interpreter, so start again under the script's name.
+if [ ! -r /proc/self/comm ] && [ -z "${HCAR_NAMED:-}" ]; then
+    HCAR_NAMED=1 exec -a "$name" "$BASH" "$0" "$@"
+fi
+unset HCAR_NAMED # an agent this one starts must name itself too
+printf '%s\t%s\t%s\n' "$name" "$PWD" "$*" >>"$HCAR_LOG"
+
+session='' print=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --new | --resume) session=$2; shift ;;
+        --session) session=$(basename "$2" .jsonl); shift ;;
+        --print) print=1 ;;
+    esac
+    shift
+done
+file="$HCAR_SESSIONS/$session.jsonl"
+start_cwd=$PWD
+
+claude_hook() { # event, extra JSON fields
+    jq -cn --arg e "$1" --arg s "$session" --arg f "$file" --arg c "$start_cwd" --argjson x "$2" \
+        '{hook_event_name: $e, session_id: $s, transcript_path: $f, cwd: $c} + $x' |
+        sh -c '"$HCAR_HOOK" claude-hook; :'
+}
+
+started() {
+    case "$name" in
+        claude) claude_hook SessionStart '{"source":"startup"}' ;;
+        pi) "$HCAR_HOOK" record pi $$ "$session" "$file" "$start_cwd" ;;
+    esac
+}
+
+left() { # the person left it
+    case "$name" in
+        claude) claude_hook SessionEnd '{"reason":"prompt_input_exit"}' ;;
+        pi) "$HCAR_HOOK" forget "$session" ;;
+    esac
+}
+
+signalled() {
+    [ "$name" = claude ] && claude_hook SessionEnd '{"reason":"other"}'
+    exit 143
+}
+
+started
+[ "$print" = 1 ] && exit 0
+trap signalled TERM HUP
+
+while :; do
+    if read -r -t 0.2 line; then
+        case "$line" in
+            exit) left; exit 0 ;;
+            nested\ *) claude --print --new "${line#nested }" ;;
+            cd\ *) cd "${line#cd }" || exit 1 ;;
+        esac
+    elif [ $? -le 128 ]; then
+        exit 0 # end of input: the terminal is gone
+    fi
+done
