@@ -42,3 +42,7 @@ fails on a busy machine, run it again before looking further.
 | `install.sh` | Installer. |
 | `tests/` | `run.sh` and the stand-in agent it uses. |
 | `AGENT-INSTALL.md` | Brief for an agent installing the kit. |
+
+## License
+
+MIT. See `LICENSE`.
