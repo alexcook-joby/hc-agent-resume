@@ -8,9 +8,15 @@ file first. The acceptance at the end is what "done" means.
 The Herdr desktop app (`herdr-app`, with its core `hc`) keeps terminals alive across
 app restarts. But when a terminal's program is lost (a reboot, a logout, a core crash),
 Herdr gives the terminal a plain shell in its last folder. The coding agent that was
-running there (Claude Code or pi) is gone, and nothing reopens its session. There is no
-setting for it: checked at herdr-app 0.1.19 / hc 0.1.23 on Linux. (The older `herdr` terminal app
-has `resume_agents_on_restore`; the desktop app does not.)
+running there (Claude Code or pi) is gone, and nothing reopens its session.
+
+Since herdr-core 0.1.23, Herdr brings back a program that reports how to resume it (the
+program resume protocol, OSC 7577; see `hc run --help` under `--keep`). Claude Code
+does not report it yet (anthropics/claude-code#112408), so its terminals still come
+back as a plain shell. This kit is a stopgap for that gap. Before installing, check
+whether the gap still exists for the person: if their Claude Code version reports
+OSC 7577, or they already use another resume tool for Claude Code, do not install this
+kit as well, or a session can be reopened twice. Tell them instead.
 
 With this kit, a lost terminal reopens the agent session it was running, by itself, at
 the replacement shell's first prompt.
@@ -140,8 +146,11 @@ their personal dotfiles.
   `/exit`, ctrl+c and ctrl+d, and `other` for a signal. If a later version changes
   those words, a left session may be reopened, or a lost one forgotten; the two
   `t_*_left` / `t_keeps_*` tests describe the contract.
-- If a later Herdr release adds its own agent resume, remove this kit instead of
-  running both.
+- **pi and OSC 7577.** Herdr's maintainers say pi reports OSC 7577 itself. How this
+  kit's pi extension behaves next to that has not been checked. If the person's pi
+  already comes back by itself after a loss, do not install the pi extension (remove
+  `~/.pi/agent/extensions/hc-agent-resume.ts` after `install.sh`), and say so.
+- When Claude Code reports OSC 7577 itself, remove this kit instead of running both.
 
 ## Remove
 

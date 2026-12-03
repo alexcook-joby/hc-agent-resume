@@ -1,8 +1,21 @@
 # hc-agent-resume
 
-Makes the Herdr desktop app reopen the Claude Code or pi session a terminal was running
-when a reboot, logout or core crash ended it. Herdr gives such a terminal a plain shell
-and has no setting to bring the agent back (checked at herdr-app 0.1.19 / hc 0.1.23).
+Makes the Herdr desktop app reopen the Claude Code session a terminal was running when
+a reboot, logout or core crash ended it.
+
+**Read this first: it is a stopgap.** Since herdr-core 0.1.23, Herdr itself brings back
+any program that reports how to resume it (the program resume protocol, OSC 7577).
+Claude Code does not report it yet
+([anthropics/claude-code#112408](https://github.com/anthropics/claude-code/issues/112408)),
+so a lost Claude Code terminal still comes back as a plain shell. This kit fills that
+gap from outside, with Claude Code hooks and a line in `~/.zshrc`. Once Claude Code
+reports OSC 7577 itself, remove the kit.
+
+The kit also covers pi, and was written before Herdr had the protocol. Herdr's
+maintainers say pi reports OSC 7577 itself. How the kit's pi part behaves next to that
+has not been checked: if your pi already comes back by itself, leave the pi extension
+out (delete `~/.pi/agent/extensions/hc-agent-resume.ts`), or a session may be reopened
+twice.
 
 - Linux: in daily use, with tests.
 - macOS: written but not yet run on a Mac. See "macOS: first run" in `AGENT-INSTALL.md`.
