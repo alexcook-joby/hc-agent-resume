@@ -222,6 +222,9 @@ t_resumes_once_per_loss() {
     wait_for "the resume" has_logged "--resume s-once" || return 1
     wait_for "the resumed agent to record itself" eval "[[ \"\$(label $t resume.root)\" == *:\$(field $t .pid) ]]" || return 1
     # A signal ends the resumed agent, so its session stays recorded; the person then restarts the shell in place.
+    # hc reports the foreground program a moment late: wait until it is not the shell, or the
+    # signal goes to the shell (which ignores TERM) and the agent keeps running.
+    wait_for "the resumed agent to have the terminal" agent_running "$t" || return 1
     kill -TERM "$(field "$t" .foreground.pid)"
     wait_for "the shell's prompt" at_prompt "$t" || return 1
     before=$(logged "$(printf 'prompt\t%s' "$(field "$t" .pid)")")
